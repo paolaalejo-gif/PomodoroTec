@@ -4,6 +4,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -38,15 +41,48 @@ class MainActivity : ComponentActivity() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Canal Pomodoro"
-            val descriptionText = "Notificaciones para el temporizador Pomodoro"
-            val importance = NotificationManager.IMPORTANCE_HIGH
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
-                description = descriptionText
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            // Canal exclusivo para las sesiones de concentración.
+            val focusChannel = NotificationChannel(
+                CHANNEL_ID_FOCUS,
+                "Concentración",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Avisos de inicio, pausa y fin de las sesiones de concentración"
+                enableLights(true)
+                lightColor = Color.rgb(178, 34, 34)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 100, 100, 100)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                    audioAttributes
+                )
             }
+
+            // Canal exclusivo para las sesiones de descanso.
+            val breakChannel = NotificationChannel(
+                CHANNEL_ID_BREAK,
+                "Descanso",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Avisos de inicio, pausa y fin de las sesiones de descanso"
+                enableLights(true)
+                lightColor = Color.rgb(46, 139, 87)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 500)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    audioAttributes
+                )
+            }
+
             val notificationManager: NotificationManager =
                 getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
+            notificationManager.createNotificationChannels(listOf(focusChannel, breakChannel))
         }
     }
 
@@ -66,7 +102,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val CHANNEL_ID = "pomodoro_channel"
+        const val CHANNEL_ID_FOCUS = "pomodoro_focus_channel"
+        const val CHANNEL_ID_BREAK = "pomodoro_break_channel"
         private const val REQUEST_CODE = 1
         const val NOTIFICATION_ID = 1
     }
