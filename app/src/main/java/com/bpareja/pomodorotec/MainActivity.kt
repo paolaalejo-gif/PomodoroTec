@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
         const val CHANNEL_ID_FOCUS = "pomodoro_focus_channel"
         const val CHANNEL_ID_BREAK = "pomodoro_break_channel"
         private const val REQUEST_CODE = 1
-        const val NOTIFICATION_ID = 1
+        const val NOTIFICATION_ID_FOCUS = 1
+        const val NOTIFICATION_ID_BREAK = 2
     }
 }

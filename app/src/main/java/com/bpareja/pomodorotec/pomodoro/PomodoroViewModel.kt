@@ -57,6 +57,7 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
 
     // Variables de control del timer
     private var countDownTimer: CountDownTimer? = null
+    private var tickCount = 0
 
     private var totalTimeInMillis: Long = 25 * 60 * 1000L // Tiempo total (25 min)
     private var timeRemainingInMillis: Long = 25 * 60 * 1000L // Tiempo inicial para FOCUS
@@ -89,6 +90,7 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
     fun startTimer() {
         countDownTimer?.cancel()
         _isRunning.value = true
+        tickCount = 0
 
         countDownTimer = object : CountDownTimer(timeRemainingInMillis, 1000) {
             override fun onTick(millisUntilFinished: Long) {
@@ -101,6 +103,12 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
 
                 // ----------- GUARDAR DATOS PARA EL WIDGET -------------
                 updateWidgetData()
+
+                // Refresca la notificación cada 30 s sin volver a sonar (setOnlyAlertOnce).
+                tickCount++
+                if (tickCount % 30 == 0) {
+                    showNotification()
+                }
             }
             override fun onFinish() {
                 _isRunning.value = false
@@ -158,7 +166,8 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
 
     private fun cancelPomodoroNotification() {
         with(NotificationManagerCompat.from(context)) {
-            cancel(MainActivity.NOTIFICATION_ID)
+            cancel(MainActivity.NOTIFICATION_ID_FOCUS)
+            cancel(MainActivity.NOTIFICATION_ID_BREAK)
         }
     }
 
@@ -187,6 +196,7 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
     private fun showNotification(paused: Boolean = false) {
         val phase = _currentPhase.value ?: Phase.FOCUS
         val isFocus = phase == Phase.FOCUS
+        val running = _isRunning.value == true && !paused
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
@@ -206,16 +216,18 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
             isFocus -> "⏰ Restan $formattedTime · 💪 ¡Mantén el enfoque!"
             else -> "⏰ Restan $formattedTime · 🧘 ¡Relájate unos minutos!"
         }
+
         val bigImage = BitmapFactory.decodeResource(
             context.resources,
-            if (_currentPhase.value == Phase.FOCUS) R.drawable.focus_image
-            else R.drawable.break_image
+            if (isFocus) R.drawable.focus_image else R.drawable.break_image
         )
-        val style = NotificationCompat.BigPictureStyle().bigPicture(bigImage)
+        val style = NotificationCompat.BigPictureStyle()
+            .bigPicture(bigImage)
+            .setSummaryText(if (isFocus) "Sesión de concentración" else "Sesión de descanso")
 
-        val notificationColor = if (_currentPhase.value == Phase.FOCUS) Color.rgb(178, 34, 34) else Color.rgb(46, 139, 87)
+        val notificationColor = if (isFocus) Color.rgb(178, 34, 34) else Color.rgb(46, 139, 87)
 
-        // Intents para acciones
+        // Intents para las acciones rápidas
         val pauseIntent = Intent(context, PomodoroReceiver::class.java).apply { action = "PAUSE_TIMER" }
         val pausePendingIntent = PendingIntent.getBroadcast(
             context, 1, pauseIntent, PendingIntent.FLAG_IMMUTABLE
@@ -236,24 +248,31 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
             context, 4, endIntent, PendingIntent.FLAG_IMMUTABLE
         )
 
-        val progress = ((timeRemainingInMillis * 100) / totalTimeInMillis).toInt()
+        // Porcentaje de tiempo transcurrido (coherente con la barra de la app)
+        val progress = if (totalTimeInMillis > 0) {
+            (100 - ((timeRemainingInMillis * 100) / totalTimeInMillis)).toInt()
+                .coerceIn(0, 100)
+        } else 0
 
         val builder = NotificationCompat.Builder(
             context,
-            if (_currentPhase.value == Phase.FOCUS) MainActivity.CHANNEL_ID_FOCUS
-            else MainActivity.CHANNEL_ID_BREAK
+            if (isFocus) MainActivity.CHANNEL_ID_FOCUS else MainActivity.CHANNEL_ID_BREAK
         )
             .setSmallIcon(
-                if (_currentPhase.value == Phase.FOCUS) R.drawable.baseline_center_focus_strong_24
+                if (isFocus) R.drawable.baseline_center_focus_strong_24
                 else R.drawable.baseline_free_breakfast_24
             )
             .setContentTitle(customTitle)
             .setContentText(customMessage)
+            .setSubText(if (isFocus) "Concentración" else "Descanso")
             .setStyle(style)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
+            .setAutoCancel(!running)
+            .setOngoing(running)
+            .setOnlyAlertOnce(true)
             .setColor(notificationColor)
             .setColorized(true)
             .setProgress(100, progress, false)
@@ -267,11 +286,7 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
         builder.addAction(R.drawable.ic_stop, "Terminar", endPendingIntent)
 
         if (phase == Phase.BREAK) {
-            builder.addAction(
-                R.drawable.ic_skip,
-                "Saltar Descanso",
-                skipPendingIntent
-            )
+            builder.addAction(R.drawable.ic_skip, "Saltar Descanso", skipPendingIntent)
         }
 
         with(NotificationManagerCompat.from(context)) {
@@ -280,7 +295,18 @@ class PomodoroViewModel(application: Application) : AndroidViewModel(application
                     android.Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
             ) {
-                notify(MainActivity.NOTIFICATION_ID, builder.build())
+                // Cada fase usa su propio ID: así el cambio de fase sí vuelve a sonar,
+                // mientras que pausar/reanudar actualiza en silencio la misma notificación.
+                val notificationId = if (isFocus) {
+                    MainActivity.NOTIFICATION_ID_FOCUS
+                } else {
+                    MainActivity.NOTIFICATION_ID_BREAK
+                }
+                cancel(
+                    if (isFocus) MainActivity.NOTIFICATION_ID_BREAK
+                    else MainActivity.NOTIFICATION_ID_FOCUS
+                )
+                notify(notificationId, builder.build())
             }
         }
     }
